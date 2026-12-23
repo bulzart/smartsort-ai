@@ -1,0 +1,1544 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmartSort AI: ESP32-S3 Hybrid Vision Monitor</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231b2430'/%3E%3Cpath d='M6 19 26 11' stroke='%2322c55e' stroke-width='4' stroke-linecap='round'/%3E%3Cpath d='M16 16l5 9H11z' fill='%23f1f5f9'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: dark;
+    --recyclable: #22c55e;
+    --non-recyclable: #ef4444;
+    --not-sure: #f59e0b;
+    --empty: #64748b;
+
+    --bg: #0a0e13;
+    --card: #121821;
+    --raised: #1b2430;
+    --track: #273241;
+    --ink: #f1f5f9;
+    --ink-2: #b6c2d0;
+    --ink-3: #8c9aac;
+    --steel: #8fb8e8;
+
+    --sans: "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+    --display: Bahnschrift, "DIN Alternate", "Segoe UI", system-ui, sans-serif;
+    --mono: "Cascadia Mono", Consolas, ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
+    --radius: .8rem;
+    --gap: 1rem;
+  }
+
+  /* The whole layout is in rem, so 1280x720 and 1920x1080 show the same picture at two sizes. */
+  html { font-size: clamp(14px, min(1.12vw, 2vh), 44px); background: var(--bg); }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  body, h1, h2, p, ul, ol, dl, dd, figure { margin: 0; padding: 0; }
+  ul, ol { list-style: none; }
+  [hidden] { display: none !important; }
+
+  body {
+    height: max(100vh, 46rem);
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--ink);
+    font: 400 1rem/1.4 var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .sr {
+    position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+  }
+  .icon { width: 1em; height: 1em; flex: none; display: block; }
+
+  /* Verdict colour is set once, by data-verdict, and inherited as --v. */
+  [data-verdict="recyclable"]     { --v: var(--recyclable);     --on-v: #04170b; }
+  [data-verdict="non_recyclable"] { --v: var(--non-recyclable); --on-v: #1c0303; }
+  [data-verdict="not_sure"]       { --v: var(--not-sure);       --on-v: #1d1200; }
+  [data-verdict="empty"]          { --v: var(--empty);          --on-v: #ffffff; }
+  [data-verdict="unknown"]        { --v: var(--ink-3);          --on-v: #0a0e13; }
+
+  /* ---------- Buttons ---------- */
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  .btn {
+    display: inline-flex; align-items: center; gap: .5rem;
+    height: 2.3rem; padding: 0 .95rem;
+    border: 0; border-radius: .55rem;
+    background: var(--raised); color: var(--ink);
+    font-weight: 600; font-size: .95rem; white-space: nowrap; cursor: pointer;
+  }
+  .btn:hover:not(:disabled) { background: var(--track); }
+  .btn:disabled { color: var(--ink-3); opacity: .6; cursor: not-allowed; }
+  .btn-strong { background: var(--ink); color: #0a0e13; }
+  .btn-strong:hover:not(:disabled) { background: #ffffff; }
+  .btn-strong:disabled { background: var(--raised); color: var(--ink-3); }
+  .btn-danger { background: var(--non-recyclable); color: #1c0303; }
+  .btn-danger:hover:not(:disabled) { background: #f87171; }
+
+  .switch {
+    display: inline-flex; align-items: center; gap: .55rem;
+    height: 2.3rem; padding: 0 .3rem;
+    border: 0; background: none; border-radius: .55rem;
+    font-weight: 600; font-size: .95rem; white-space: nowrap; cursor: pointer;
+  }
+  .switch:disabled { color: var(--ink-3); opacity: .6; cursor: not-allowed; }
+  .switch .knob {
+    width: 2.4rem; height: 1.3rem; border-radius: 1rem; background: var(--track);
+    position: relative; transition: background .15s;
+  }
+  .switch .knob::after {
+    content: ""; position: absolute; top: .18rem; left: .2rem;
+    width: .94rem; height: .94rem; border-radius: 50%;
+    background: var(--ink-2); transition: transform .15s, background .15s;
+  }
+  .switch[aria-checked="true"] .knob { background: var(--not-sure); }
+  .switch[aria-checked="true"] .knob::after { transform: translateX(1.06rem); background: #1d1200; }
+
+  /* ---------- Header ---------- */
+  header {
+    position: sticky; top: 0; z-index: 10; flex: none;
+    background: var(--bg);
+    padding: .75rem 1.25rem 0;
+  }
+  .bar { display: flex; align-items: center; gap: .9rem; }
+  .bar + .bar { margin-top: .55rem; }
+  .push { margin-left: auto; }
+
+  .brand { display: flex; align-items: center; gap: .8rem; min-width: 0; }
+  .brand svg { width: 2.7rem; height: 2.7rem; flex: none; }
+  .brand h1 { font: 700 1.6rem/1.1 var(--display); letter-spacing: .01em; white-space: nowrap; }
+  .brand p { color: var(--ink-2); font-size: .92rem; line-height: 1.25; white-space: nowrap; }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: .5rem;
+    height: 2.1rem; padding: 0 .85rem; border-radius: 2rem;
+    background: var(--card); font-size: .92rem; white-space: nowrap;
+  }
+  .conn { font: 700 .98rem/1 var(--display); letter-spacing: .05em; }
+  .conn .dot { width: .72rem; height: .72rem; border-radius: 50%; background: var(--ink-3); }
+  .conn[data-conn="live"] .dot { background: var(--recyclable); animation: breathe 2s ease-in-out infinite; }
+  .conn[data-conn="offline"] { background: #3a1216; }
+  .conn[data-conn="offline"] .dot { background: var(--non-recyclable); }
+  .conn[data-conn="mock"] { background: var(--not-sure); color: #1d1200; }
+  .conn[data-conn="mock"] .dot { background: #1d1200; }
+  @keyframes breathe { 50% { opacity: .35; } }
+
+  .model span:first-child { color: var(--ink-3); }
+  .model[data-error="true"] { background: #3a1216; }
+
+  .tabs { display: flex; gap: .3rem; }
+  .tabs button {
+    height: 2.6rem; padding: 0 1.1rem; border: 0; background: none; cursor: pointer;
+    color: var(--ink-2); font: 600 1.08rem/1 var(--display); letter-spacing: .01em;
+    border-radius: .55rem .55rem 0 0; box-shadow: inset 0 -.2rem 0 transparent;
+  }
+  .tabs button:hover { color: var(--ink); }
+  .tabs button[aria-selected="true"] { color: var(--ink); box-shadow: inset 0 -.2rem 0 var(--ink); }
+
+  .confirm { display: inline-flex; align-items: center; gap: .5rem; }
+  .confirm span { font-weight: 600; font-size: .95rem; white-space: nowrap; }
+
+  /* ---------- Offline notice ---------- */
+  .notice {
+    flex: none; display: flex; align-items: center; gap: 1rem;
+    margin: .75rem 1.25rem 0; padding: .6rem .7rem .6rem 1.1rem;
+    background: #3a1216; border-radius: var(--radius);
+  }
+  .notice p { flex: 1; }
+  .notice strong { margin-right: .4rem; }
+
+  /* ---------- Shared card ---------- */
+  .card { background: var(--card); border-radius: var(--radius); padding: 1rem; min-width: 0; }
+  .card-head { display: flex; align-items: baseline; gap: .8rem; flex-wrap: wrap; }
+  h2 { font: 600 1.12rem/1.25 var(--display); letter-spacing: .01em; }
+  .note { color: var(--ink-3); font-size: .9rem; }
+
+  main { flex: 1; min-height: 0; padding: .9rem 1.25rem 1.1rem; }
+
+  /* ---------- Tab 1 ---------- */
+  .live {
+    height: 100%; display: grid; gap: var(--gap);
+    grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: "kpi history" "hero history" "chutes history";
+  }
+
+  .kpis { grid-area: kpi; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--gap); }
+  .kpi { padding: .7rem 1rem .75rem; }
+  .kpi dt { color: var(--ink-2); font-size: .92rem; }
+  .kpi .value { font: 700 2.15rem/1.15 var(--mono); letter-spacing: -.03em; white-space: nowrap; }
+  .kpi .value small { font-size: 1.05rem; font-weight: 500; color: var(--ink-2); letter-spacing: 0; margin-left: .25rem; }
+  .kpi .sub { color: var(--ink-3); font-size: .86rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .hero { grid-area: hero; position: relative; }
+  .hero-box { height: 100%; container-type: size; display: flex; gap: 1.4rem; }
+  .photo {
+    position: relative; flex: none; align-self: flex-start;
+    width: min(63cqw, 133.33cqh); aspect-ratio: 4 / 3;
+    background: #05080b; border-radius: .5rem;
+  }
+  .photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; border-radius: inherit; }
+  .placeholder {
+    position: absolute; inset: 0; padding: 1rem;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .7rem;
+    color: var(--ink-2); text-align: center;
+  }
+  .placeholder .icon { font-size: 3.6rem; color: var(--ink-3); }
+  .placeholder b { font: 600 1.3rem/1.2 var(--display); color: var(--ink); }
+
+  .photo.pulse::after {
+    content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+    animation: shutter 1.3s ease-out both;
+  }
+  @keyframes shutter {
+    0%   { background: rgba(255,255,255,.5); box-shadow: 0 0 0 0 var(--v); }
+    18%  { background: rgba(255,255,255,0);  box-shadow: 0 0 0 .4rem var(--v); }
+    100% { background: rgba(255,255,255,0);  box-shadow: 0 0 0 .4rem transparent; }
+  }
+
+  .facts { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .95rem; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--track) transparent; }
+  .verdict {
+    display: flex; align-items: center; justify-content: center; gap: .55rem; flex: none;
+    padding: .55rem .5rem; border-radius: .5rem;
+    background: var(--v); color: var(--on-v);
+    font: 700 1.55rem/1.15 var(--display); letter-spacing: .02em; white-space: nowrap;
+  }
+  .item { font-size: 1.6rem; line-height: 1.22; font-weight: 600; overflow-wrap: anywhere; }
+  .item::first-letter { text-transform: uppercase; }
+  .conf-top { display: flex; align-items: baseline; justify-content: space-between; color: var(--ink-2); }
+  .conf-top b { font: 700 1.7rem/1.1 var(--mono); color: var(--ink); letter-spacing: -.02em; }
+  .meter { position: relative; height: .75rem; border-radius: .4rem; background: var(--track); margin-top: .35rem; }
+  .meter i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--v); transition: width .35s ease-out; }
+  .conf-low { margin-top: .4rem; font-size: .92rem; color: var(--ink-2); }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .9rem; color: var(--ink-2); }
+  .meta .latency { background: var(--raised); color: var(--ink); border-radius: .4rem; padding: .2rem .6rem; font-weight: 600; }
+  .pills { display: flex; flex-wrap: wrap; gap: .4rem; }
+  .pill {
+    display: inline-flex; align-items: center; gap: .4rem; max-width: 100%;
+    padding: .2rem .65rem; border-radius: 1rem; background: var(--raised);
+    font-size: .92rem; overflow-wrap: anywhere;
+  }
+  .reason { color: var(--ink-2); font-size: .98rem; line-height: 1.4; overflow-wrap: anywhere; }
+
+  .chutes { grid-area: chutes; display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); }
+  .chute { --fill: var(--steel); padding: .8rem 1rem .9rem; }
+  .chute[data-chute="recyclable"] { --fill: var(--recyclable); }
+  .chute[data-level="soon"] { --fill: var(--not-sure); }
+  .chute[data-level="full"] { --fill: var(--non-recyclable); }
+  .chute-top { display: flex; align-items: center; gap: .5rem; }
+  .chute-top .icon { color: var(--v); font-size: 1.15rem; }
+  .chute-state {
+    margin-left: auto; padding: .15rem .6rem; border-radius: .35rem;
+    background: var(--fill); font: 700 .92rem/1.3 var(--display); letter-spacing: .02em; white-space: nowrap;
+  }
+  .chute[data-level="soon"] .chute-state { color: #1d1200; }
+  .chute[data-level="full"] .chute-state { color: #1c0303; }
+  .chute-bar { position: relative; height: 1.25rem; margin: .6rem 0 .45rem; border-radius: .35rem; background: var(--track); overflow: hidden; }
+  .chute-bar i { position: absolute; inset: 0 auto 0 0; background: var(--fill); transition: width .5s ease-out; }
+  /* Ten slots, one per item. */
+  .chute-bar::after {
+    content: ""; position: absolute; inset: 0;
+    background: repeating-linear-gradient(to right, transparent 0 calc(10% - 2px), var(--card) calc(10% - 2px) 10%);
+  }
+  .chute-foot { display: flex; justify-content: space-between; gap: 1rem; color: var(--ink-2); font-size: .92rem; white-space: nowrap; }
+  .chute-foot b { color: var(--ink); font-weight: 700; }
+
+  .history { grid-area: history; display: flex; flex-direction: column; padding: 1rem 0 0; min-height: 0; }
+  .history .card-head { padding: 0 1rem .6rem; }
+  .history .card-head .note { margin-left: auto; }
+  .feed { flex: 1; min-height: 0; overflow-y: auto; padding: 0 .5rem .6rem; scrollbar-width: thin; scrollbar-color: var(--track) transparent; }
+  .row { display: grid; grid-template-columns: 5.6rem minmax(0, 1fr); gap: 0 .85rem; padding: .6rem .5rem; border-radius: .55rem; }
+  .row:hover { background: #17202b; }
+  .row.flagged { background: var(--raised); }
+  .thumb {
+    width: 5.6rem; aspect-ratio: 4 / 3; border-radius: .35rem; background: #05080b;
+    overflow: hidden; display: grid; place-items: center; color: var(--ink-3); font-size: 1.5rem;
+  }
+  .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .row-top { display: flex; align-items: center; gap: .6rem; font-size: .9rem; color: var(--ink-2); }
+  .row-top .id { color: var(--ink); font-weight: 700; }
+  .vpill {
+    margin-left: auto; display: inline-flex; align-items: center; gap: .35rem;
+    padding: .12rem .55rem .12rem .45rem; border-radius: 1rem; color: var(--ink);
+    background: var(--raised); background: color-mix(in srgb, var(--v) 26%, var(--card));
+    font-weight: 600; font-size: .84rem; white-space: nowrap;
+  }
+  .vpill .icon { color: var(--v); font-size: 1em; }
+  [data-verdict="empty"] .vpill .icon { color: #a5b2c3; }
+  .row-item { font-weight: 600; line-height: 1.3; margin: .15rem 0 .1rem; overflow-wrap: anywhere; }
+  .row-item::first-letter { text-transform: uppercase; }
+  .row-nums { display: flex; align-items: center; gap: .9rem; font-size: .9rem; color: var(--ink-2); }
+  .link {
+    border: 0; background: none; padding: .15rem .45rem; margin: 0 -.45rem 0 0; border-radius: .35rem;
+    display: inline-flex; align-items: center; gap: .35rem; cursor: pointer;
+    color: var(--ink-2); font-size: .86rem; white-space: nowrap;
+  }
+  .link:hover { background: var(--track); color: var(--ink); }
+  .flag { margin-left: auto; }
+  .flag[aria-pressed="true"] { background: var(--ink); color: #0a0e13; font-weight: 700; }
+  .row-extra { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .7rem; color: var(--ink-3); font-size: .88rem; }
+  .row-extra .link { margin: 0 0 0 -.45rem; }
+  .row-extra p { flex-basis: 100%; color: var(--ink-2); padding-bottom: .2rem; overflow-wrap: anywhere; }
+  .feed-empty { padding: 2.5rem 1.5rem; text-align: center; color: var(--ink-3); }
+
+  /* ---------- Tab 2 ---------- */
+  .analytics {
+    height: 100%; display: grid; gap: var(--gap);
+    grid-template-columns: minmax(0, 25rem) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-areas: "donut latency" "donut confidence" "specs specs";
+  }
+  .analytics > .card { display: flex; flex-direction: column; }
+  .donut-card { grid-area: donut; }
+  .latency-card { grid-area: latency; }
+  .confidence-card { grid-area: confidence; }
+
+  .donut { flex: 1; min-height: 0; margin: .8rem 0; position: relative; }
+  .donut svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .donut .ring { fill: none; stroke-width: 24; }
+  .donut .seg { cursor: default; transition: stroke-width .12s; outline: none; }
+  .donut .seg:hover, .donut .seg:focus-visible { stroke-width: 29; }
+  .donut text { fill: var(--ink); text-anchor: middle; }
+  .donut .total { font: 700 40px var(--mono); letter-spacing: -.03em; }
+  .donut .cap { font: 400 12.5px var(--sans); fill: var(--ink-2); }
+
+  .legend-list { display: grid; gap: .5rem; }
+  .legend-list li { display: grid; grid-template-columns: 1.3rem 1fr 3.5rem 4.4rem; align-items: center; gap: .5rem; }
+  .legend-list .num { text-align: right; }
+  .legend-list .count { color: var(--ink-2); }
+  .legend-list .pct { font-weight: 700; }
+  .key {
+    width: 1.3rem; height: 1.3rem; border-radius: .3rem; background: var(--v); color: var(--on-v);
+    display: grid; place-items: center; font-size: .9rem;
+  }
+  .legend-row { display: flex; flex-wrap: wrap; gap: .2rem 1rem; margin-left: auto; font-size: .88rem; color: var(--ink-2); }
+  .legend-row li { display: inline-flex; align-items: center; gap: .4rem; }
+  .legend-row .key { width: 1.05rem; height: 1.05rem; font-size: .72rem; border-radius: .25rem; }
+
+  .plot { flex: 1; min-height: 0; position: relative; margin-top: .4rem; }
+  .plot svg { position: absolute; left: 0; top: 0; display: block; border-radius: .3rem; }
+  .plot text { font: 400 .84rem var(--mono); fill: var(--ink-3); }
+  .plot .ref-name { fill: var(--ink-2); font-size: .82rem; }
+  .plot .ref-value { fill: var(--ink); font-weight: 700; font-size: .9rem; }
+  .plot .grid { stroke: #1f2935; stroke-width: 1; }
+  .plot .ref { stroke: var(--ink-2); stroke-width: 1.5; stroke-dasharray: 6 4; }
+  .plot .line { fill: none; stroke: var(--steel); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+  .plot .pt { fill: var(--steel); stroke: var(--card); stroke-width: 2; }
+  .plot .pt.bare[r="0"] { display: none; }
+  .plot .cross { stroke: var(--ink-3); stroke-width: 1; }
+  .plot .vbar { fill: var(--v); }
+  .plot .vglyph { color: var(--ink-2); }
+  .plot .dim { opacity: .4; }
+  .plot-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-3); }
+
+  .specs { grid-area: specs; padding: .8rem 1rem .9rem; }
+  .specs dl { display: grid; grid-template-columns: .85fr .95fr 1.05fr .95fr 1.05fr 1.2fr; gap: .4rem 1.4rem; margin-top: .5rem; }
+  .specs dt { color: var(--ink-3); font-size: .88rem; }
+  .specs dd { font-size: .95rem; line-height: 1.35; }
+  .specs dd span { white-space: nowrap; }
+
+  /* ---------- Tooltip and toast ---------- */
+  .tip {
+    position: fixed; z-index: 30; left: 0; top: 0; max-width: 20rem; pointer-events: none;
+    background: #2b3746; border-radius: .5rem; padding: .55rem .75rem;
+    box-shadow: 0 .5rem 1.6rem rgba(0,0,0,.5); font-size: .92rem;
+  }
+  .tip b { display: block; font: 700 1.2rem/1.2 var(--mono); }
+  .tip span { display: block; color: #d3dce6; overflow-wrap: anywhere; }
+  .toast {
+    position: fixed; z-index: 40; right: 1.25rem; bottom: 1.25rem; max-width: 30rem;
+    background: var(--ink); color: #0a0e13; font-weight: 600; border-radius: .55rem; padding: .7rem 1.1rem;
+    box-shadow: 0 .5rem 1.6rem rgba(0,0,0,.5);
+  }
+
+  /* ---------- Small windows: stack and scroll ---------- */
+  @media (max-width: 1040px) {
+    body { height: auto; min-height: 100vh; }
+    .bar { flex-wrap: wrap; }
+    .live, .analytics { height: auto; }
+    .live { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "kpi" "hero" "chutes" "history"; }
+    .hero-box { container-type: inline-size; height: auto; }
+    .photo { width: 58cqw; }
+    .feed { max-height: 36rem; }
+    .analytics { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "donut" "latency" "confidence" "specs"; }
+    .donut { min-height: 17rem; }
+    .plot { min-height: 15rem; }
+    .specs dl { grid-template-columns: repeat(3, 1fr); }
+  }
+  @media (max-width: 720px) {
+    header { position: static; }
+    .kpis, .chutes { grid-template-columns: 1fr 1fr; }
+    .hero-box { container-type: normal; height: auto; flex-direction: column; }
+    .photo { width: 100%; }
+    .specs dl { grid-template-columns: 1fr 1fr; }
+    .notice { flex-wrap: wrap; }
+  }
+  @media (max-width: 480px) { .chutes { grid-template-columns: 1fr; } }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<!-- Icon sprite. Each verdict has its own shape, so colour is never the only signal. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-recyclable" viewBox="0 0 16 16"><path d="M2.8 8.6 6.4 12l6.8-7.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-non_recyclable" viewBox="0 0 16 16"><path d="m3.6 3.6 8.8 8.8m0-8.8-8.8 8.8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-not_sure" viewBox="0 0 16 16"><path d="M4.9 5.4A3.1 3.1 0 1 1 9.6 8C8.500 8.700 8 9.200 8 10.100" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/><circle cx="8" cy="13.400" r="1.450" fill="currentColor"/></symbol>
+  <symbol id="i-empty" viewBox="0 0 16 16"><path d="M3.200 8h9.600" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round"/></symbol>
+  <symbol id="i-unknown" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3" fill="currentColor"/></symbol>
+  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 7.500h3.500L9 5h6l1.500 2.500H20a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8.500a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.500" fill="none" stroke="currentColor" stroke-width="1.500"/></symbol>
+  <symbol id="i-flag" viewBox="0 0 16 16"><path d="M4 14.500V2m0 .5h8.500L10.300 5.700l2.200 3.300H4" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<header>
+  <div class="bar">
+    <div class="brand">
+      <svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="10" fill="#1b2430"/><path d="M8 29 40 16" stroke="#22c55e" stroke-width="5" stroke-linecap="round"/><path d="m24 23.500 7.500 14h-15z" fill="#f1f5f9"/></svg>
+      <div>
+        <h1>SmartSort AI</h1>
+        <p>ESP32-S3 Hybrid Vision Monitor</p>
+      </div>
+    </div>
+    <div class="badge conn push" id="conn" data-conn="connecting" role="status"><span class="dot"></span><span id="connText">CONNECTING</span></div>
+    <div class="badge model" id="model"><span>Model</span><span class="num" id="modelText">waiting</span></div>
+    <button class="switch" id="mockToggle" type="button" role="switch" aria-checked="false"><span>Mock Mode</span><span class="knob"></span></button>
+  </div>
+  <div class="bar">
+    <div class="tabs" role="tablist" aria-label="Dashboard views">
+      <button type="button" role="tab" id="tab-live" aria-controls="panel-live" aria-selected="true">Live Monitor</button>
+      <button type="button" role="tab" id="tab-analytics" aria-controls="panel-analytics" aria-selected="false" tabindex="-1">Telemetry &amp; Analytics</button>
+    </div>
+    <button class="btn push" id="exportBtn" type="button" hidden>Export CSV</button>
+    <button class="switch push" id="autoToggle" type="button" role="switch" aria-checked="false"><span>Auto every 3 s</span><span class="knob"></span></button>
+    <button class="btn btn-strong" id="simBtn" type="button">Simulate Item</button>
+    <button class="btn" id="resetBtn" type="button">Reset Session</button>
+    <div class="confirm" id="resetConfirm" hidden>
+      <span>Clear all counts?</span>
+      <button class="btn btn-danger" id="resetYes" type="button">Yes, reset</button>
+      <button class="btn" id="resetNo" type="button">Cancel</button>
+    </div>
+  </div>
+</header>
+
+<div class="notice" id="notice" role="alert" hidden>
+  <p><strong id="noticeTitle"></strong><span id="noticeText"></span></p>
+  <button class="btn btn-strong" id="noticeMock" type="button">Switch to Mock Mode</button>
+</div>
+
+<main>
+  <section class="live" id="panel-live" role="tabpanel" aria-labelledby="tab-live">
+    <dl class="kpis">
+      <div class="card kpi"><dt>Total scans</dt><dd><div class="value" id="kTotal">0</div><div class="sub" id="kTotalSub"></div></dd></div>
+      <div class="card kpi"><dt>Recycling rate</dt><dd><div class="value" id="kRate"></div><div class="sub" id="kRateSub"></div></dd></div>
+      <div class="card kpi"><dt>Avg latency</dt><dd><div class="value"><span id="kLat"></span><small id="kLatUnit">ms</small></div><div class="sub">per Gemini call</div></dd></div>
+      <div class="card kpi"><dt>Uncertain</dt><dd><div class="value" id="kUnsure">0</div><div class="sub">not sorted as recyclable</div></dd></div>
+    </dl>
+
+    <section class="card hero" aria-label="Latest capture">
+      <div class="hero-box" id="hero" data-verdict="unknown">
+        <div class="photo" id="photo">
+          <div class="placeholder" id="photoEmpty"><svg class="icon"><use href="#i-camera"/></svg><b id="photoEmptyText">Waiting for first item...</b></div>
+          <img id="photoImg" alt="" hidden>
+        </div>
+        <div class="facts" id="factsEmpty">
+          <p class="item" id="factsEmptyTitle">No scans yet</p>
+          <p class="reason" id="factsEmptyText">Place an item on the tray and press the button. Its photo and verdict appear here.</p>
+        </div>
+        <div class="facts" id="facts" hidden>
+          <div class="verdict"><svg class="icon"><use id="vIcon" href="#i-unknown"/></svg><span id="vText"></span></div>
+          <p class="item" id="fItem"></p>
+          <div id="fConfBox">
+            <div class="conf-top"><span>Confidence</span><b id="fConf"></b></div>
+            <div class="meter"><i id="fConfBar"></i></div>
+            <p class="conf-low" id="fConfLow" hidden>Below the 0.70 threshold</p>
+          </div>
+          <div class="meta"><span class="latency num" id="fLat"></span><span class="num" id="fTime"></span></div>
+          <div class="pills" id="fPills" hidden></div>
+          <p class="reason" id="fReason" hidden></p>
+        </div>
+      </div>
+    </section>
+
+    <div class="chutes">
+      <section class="card chute" id="chuteR" data-chute="recyclable" data-verdict="recyclable">
+        <div class="chute-top"><svg class="icon"><use href="#i-recyclable"/></svg><h2>Recyclable Chute</h2><span class="chute-state" hidden></span></div>
+        <div class="chute-bar" role="progressbar" aria-label="Recyclable chute fill" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i style="width:0"></i></div>
+        <div class="chute-foot"><span><b class="num pct">0%</b> full</span><span class="num count">0 / 10 items</span></div>
+      </section>
+      <section class="card chute" id="chuteN" data-chute="other" data-verdict="non_recyclable">
+        <div class="chute-top"><svg class="icon"><use href="#i-non_recyclable"/></svg><h2>Non-Recyclable Chute</h2><span class="chute-state" hidden></span></div>
+        <div class="chute-bar" role="progressbar" aria-label="Non-recyclable chute fill" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i style="width:0"></i></div>
+        <div class="chute-foot"><span><b class="num pct">0%</b> full</span><span class="num count">0 / 10 items</span></div>
+      </section>
+    </div>
+
+    <section class="card history" aria-labelledby="histTitle">
+      <div class="card-head"><h2 id="histTitle">Recent Sort History</h2><span class="note" id="histNote"></span></div>
+      <ol class="feed" id="feed" tabindex="0" aria-label="Recent sorts, newest first"></ol>
+      <p class="feed-empty" id="feedEmpty">Sorted items will be listed here, newest first.</p>
+    </section>
+  </section>
+
+  <section class="analytics" id="panel-analytics" role="tabpanel" aria-labelledby="tab-analytics" hidden>
+    <section class="card donut-card" aria-labelledby="donutTitle">
+      <div class="card-head"><h2 id="donutTitle">Category distribution</h2></div>
+      <div class="donut" id="donut"></div>
+      <ul class="legend-list" id="donutLegend"></ul>
+    </section>
+    <section class="card latency-card" aria-labelledby="latTitle">
+      <div class="card-head"><h2 id="latTitle">API latency over time (ms)</h2><span class="note" id="latNote"></span></div>
+      <div class="plot" id="latPlot"></div>
+    </section>
+    <section class="card confidence-card" aria-labelledby="confTitle">
+      <div class="card-head"><h2 id="confTitle">Confidence history</h2><span class="note" id="confNote"></span><ul class="legend-row" id="confLegend"></ul></div>
+      <div class="plot" id="confPlot"></div>
+    </section>
+    <footer class="card specs">
+      <h2>System specification</h2>
+      <dl>
+        <div><dt>MCU</dt><dd><span>ESP32-S3-WROOM-1</span> CAM</dd></div>
+        <div><dt>Camera</dt><dd>OV3660 <span>(640×480 VGA JPEG)</span></dd></div>
+        <div><dt>Lighting</dt><dd>Closed-loop PI <span>(GL5528 LDR +</span> <span>IRFZ44N MOSFET)</span></dd></div>
+        <div><dt>Actuator</dt><dd>SG90 Seesaw Servo <span>(90° / 175° / 5°)</span></dd></div>
+        <div><dt>Transport</dt><dd>Local Wi-Fi HTTP Bridge (192.168.137.1:5000)</dd></div>
+        <div><dt>AI Stack</dt><dd><span>gemini-3.5-flash-lite →</span> <span>gemini-3.8-flash fallback</span></dd></div>
+      </dl>
+    </footer>
+  </section>
+</main>
+
+<div class="tip" id="tip" role="tooltip" hidden></div>
+<div class="toast" id="toast" role="status" hidden></div>
+<div class="sr" id="announce" aria-live="polite"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ===================== Settings ===================== */
+  var POLL_MS = 1000;
+  var FETCH_TIMEOUT_MS = 5000;
+  var AUTO_SIM_MS = 3000;
+  var CHUTE_CAPACITY = 10;
+  var CONF_THRESHOLD = 0.70;
+  var HISTORY_LIMIT = 50;
+  var FLAG_LIMIT = 500;
+  var IS_FILE = location.protocol !== 'http:' && location.protocol !== 'https:';
+
+  var VERDICTS = {
+    recyclable:     { label: 'Recyclable',     badge: 'RECYCLABLE' },
+    non_recyclable: { label: 'Non-recyclable', badge: 'NON-RECYCLABLE' },
+    not_sure:       { label: 'Not sure',       badge: 'NOT SURE' },
+    empty:          { label: 'Empty',          badge: 'EMPTY' },
+    unknown:        { label: 'Unknown',        badge: 'UNKNOWN' }
+  };
+  var ORDER = ['recyclable', 'non_recyclable', 'not_sure', 'empty'];
+
+  /* ===================== DOM helpers =====================
+     Every string from the backend goes through textContent or an attribute.
+     innerHTML is never used in this file. */
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+  function $(id) { return document.getElementById(id); }
+  function add(node, kids) {
+    (kids || []).forEach(function (k) { if (k) node.appendChild(k); });
+    return node;
+  }
+  function el(tag, cls, text, kids) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = text;
+    return add(n, kids);
+  }
+  function svg(tag, attrs, kids) {
+    var n = document.createElementNS(SVG_NS, tag);
+    Object.keys(attrs || {}).forEach(function (k) { n.setAttribute(k, attrs[k]); });
+    return add(n, kids);
+  }
+  function svgText(x, y, text, cls, anchor) {
+    var t = svg('text', { x: x, y: y, 'text-anchor': anchor || 'start' });
+    if (cls) t.setAttribute('class', cls);
+    t.textContent = text;
+    return t;
+  }
+  function icon(name) {
+    return svg('svg', { 'class': 'icon', 'aria-hidden': 'true' }, [svg('use', { href: '#i-' + name })]);
+  }
+  function setText(node, text) {
+    text = String(text);
+    if (node.textContent !== text) node.textContent = text;
+  }
+  function setProp(node, name, value) { if (node[name] !== value) node[name] = value; }
+  function setAttr(node, name, value) {
+    value = String(value);
+    if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+  }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+
+  /* ===================== Formatting ===================== */
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  function parseTime(ts) {
+    var d = new Date(ts);
+    return ts === '' || isNaN(d.getTime()) ? null : d;
+  }
+  function clock(d) { return two(d.getHours()) + ':' + two(d.getMinutes()) + ':' + two(d.getSeconds()); }
+  function fmtTime(ts) { var d = parseTime(ts); return d ? clock(d) : ts; }
+  function fmtDateTime(ts) {
+    var d = parseTime(ts);
+    return d ? d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + clock(d) : ts;
+  }
+  function localIso(d) {
+    return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + 'T' + clock(d);
+  }
+  function fmtInt(n) { return Math.round(n).toLocaleString('en-US'); }
+  function fmtMs(n) { return n === null ? 'n/a' : fmtInt(n) + ' ms'; }
+  function fmtPct(n) { return n === null ? 'n/a' : Math.round(n * 100) + '%'; }
+
+  /* ===================== Backend data, made safe to use ===================== */
+  function num(v) {
+    if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null;
+    var n = Number(v);
+    return isFinite(n) ? n : null;
+  }
+  function count(v) { var n = num(v); return n === null || n < 0 ? 0 : n; }
+  function str(v) { return v === null || v === undefined ? '' : String(v).trim(); }
+  function verdictOf(v) {
+    var k = str(v).toLowerCase().replace(/[\s-]+/g, '_');
+    return ORDER.indexOf(k) >= 0 ? k : 'unknown';
+  }
+  function normItem(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    var conf = num(raw.confidence);
+    var it = {
+      id: str(raw.id),
+      timestamp: str(raw.timestamp),
+      verdict: verdictOf(raw.verdict),
+      confidence: conf === null ? null : Math.min(1, Math.max(0, conf)),
+      item: str(raw.item),
+      latency: num(raw.latency_ms) || null,   // the bridge sends 0 when no model answered
+      image: str(raw.image_url),
+      material: str(raw.material),
+      soiled: typeof raw.mixed_or_soiled === 'boolean' ? raw.mixed_or_soiled : null,
+      reasoning: str(raw.reasoning),
+      replayOf: str(raw.replay_of)              // Mock Mode only: when the real scan happened
+    };
+    it.key = it.id + '|' + it.timestamp;
+    return it;
+  }
+  function normState(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Unexpected response');
+    var s = raw.stats || {};
+    var history = (Array.isArray(raw.history) ? raw.history : []).map(normItem).filter(Boolean).slice(0, HISTORY_LIMIT);
+    return {
+      online: raw.online !== false,
+      model: str(raw.model) || 'unknown',
+      stats: {
+        total: count(s.total),
+        recyclable: count(s.recyclable),
+        non_recyclable: count(s.non_recyclable),
+        not_sure: count(s.not_sure),
+        empty: count(s.empty),
+        avg: count(s.avg_latency_ms)
+      },
+      latest: normItem(raw.latest) || history[0] || null,
+      history: history
+    };
+  }
+  var BLANK = normState({ stats: {}, latest: null, history: [], model: 'waiting' });
+
+  /* ===================== Browser storage ===================== */
+  function load(key) {
+    try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; }
+  }
+  function save(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* storage blocked or full: keep going in memory */ }
+  }
+
+  /* ===================== Saved camera photos =====================
+     The bridge saves every ESP32 snapshot in gemini_autosave and lists them in captures.js.
+     The page reads that list, adds each new live scan, and keeps its own copy of the photos,
+     so Mock Mode can replay real scans even after the bridge goes away. */
+  var PHOTO_BASE = IS_FILE ? 'gemini_autosave/' : '/images/';
+  var REPLAY_LIMIT = 40;
+  var library = {};       // file name -> saved scan
+  var copyQueue = Promise.resolve();
+
+  function photoSrc(file) {
+    var saved = library[file];
+    return saved && saved.copy ? saved.copy : PHOTO_BASE + encodeURIComponent(file);
+  }
+  /* A call that failed on every model says nothing about the item, so it is not replayed. */
+  function replayable(c) { return c.verdict !== 'unknown' && !(c.confidence === 0 && c.latency === null); }
+  function savedScans() {
+    return Object.keys(library).map(function (f) { return library[f]; }).filter(replayable)
+      .sort(function (a, b) { return a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0; })
+      .slice(-REPLAY_LIMIT);
+  }
+  function remember(file, scan) {
+    if (!/^[\w-]+\.jpe?g$/i.test(file) || library[file]) return;
+    scan.file = file;
+    library[file] = scan;
+  }
+  function copyPhotos() {
+    if (IS_FILE) return;   // the photos are already next to the page
+    var wanted = savedScans();
+    Object.keys(library).forEach(function (f) {
+      if (library[f].copy && wanted.indexOf(library[f]) < 0) {
+        URL.revokeObjectURL(library[f].copy);
+        library[f].copy = null;
+      }
+    });
+    wanted.forEach(function (scan) {
+      if (scan.copy || scan.copying) return;
+      scan.copying = true;
+      copyQueue = copyQueue.then(function () {
+        return fetch(PHOTO_BASE + encodeURIComponent(scan.file)).then(function (r) {
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return r.blob();
+        }).then(function (blob) { scan.copy = URL.createObjectURL(blob); });
+      }).catch(function () { /* the photo is still read from the bridge */ })
+        .then(function () { scan.copying = false; });
+    });
+  }
+  function rememberLive(st) {
+    var before = Object.keys(library).length;
+    st.history.forEach(function (it) {
+      if (it.image.indexOf('/images/') === 0) {
+        remember(it.image.slice(8), {
+          timestamp: it.timestamp, verdict: it.verdict, confidence: it.confidence, item: it.item, latency: it.latency,
+          model: st.latest && st.latest.key === it.key ? st.model : '',
+          material: it.material, soiled: it.soiled, reasoning: it.reasoning
+        });
+      }
+    });
+    if (Object.keys(library).length !== before) copyPhotos();
+  }
+  function loadCaptures(done) {
+    var tag = el('script');
+    tag.onload = tag.onerror = function () {
+      var list = window.SMARTSORT_CAPTURES;
+      tag.remove();
+      (Array.isArray(list) ? list : []).forEach(function (raw) {
+        var it = normItem(raw);
+        if (it) {
+          remember(str(raw.file), {
+            timestamp: it.timestamp, verdict: it.verdict, confidence: it.confidence, item: it.item, latency: it.latency,
+            model: str(raw.model), material: it.material, soiled: it.soiled, reasoning: it.reasoning
+          });
+        }
+      });
+      copyPhotos();
+      done();
+    };
+    tag.src = PHOTO_BASE + 'captures.js?t=' + Date.now();
+    document.head.appendChild(tag);
+  }
+
+  /* ===================== Mock engine =====================
+     Replays the saved scans. Until the bin has saved its first photo, it uses this list
+     of the physical test items, shown without a picture. */
+  var MOCK_ITEMS = [
+    { item: 'crushed green aluminum soda can', verdict: 'recyclable', confidence: 0.96, latency: 790, material: 'Aluminum', soiled: false,
+      reasoning: 'Metallic green cylinder with a pull-tab end and crush creases. Clean aluminum is accepted for recycling.' },
+    { item: 'clear PET water bottle', verdict: 'recyclable', confidence: 0.94, latency: 742, material: 'PET plastic (#1)', soiled: false,
+      reasoning: 'Transparent ribbed bottle with a screw cap and no visible liquid. PET is widely recycled.' },
+    { item: 'foil-lined snack wrapper', verdict: 'non_recyclable', confidence: 0.91, latency: 828, material: 'Metallized plastic film', soiled: true,
+      reasoning: 'Printed film with a silver inner layer and crumbs. Bonded plastic and foil cannot be separated.' },
+    { item: 'disposable white plastic cup', verdict: 'non_recyclable', confidence: 0.84, latency: 861, material: 'Polystyrene (#6)', soiled: true,
+      reasoning: 'Thin ribbed white cup with drink residue near the rim. Polystyrene is not accepted in this stream.' },
+    { item: 'styrofoam food tray piece', verdict: 'non_recyclable', confidence: 0.93, latency: 804, material: 'Expanded polystyrene foam', soiled: true,
+      reasoning: 'Broken white foam with a beaded edge and a sauce stain. Soiled foam goes to general waste.' },
+    { item: 'medicine blister pack', verdict: 'non_recyclable', confidence: 0.89, latency: 917, material: 'PVC + aluminum foil', soiled: true,
+      reasoning: 'Foil card with rows of clear pill pockets, some pushed out. The bonded PVC and foil cannot be recycled here.' },
+    { item: 'bare beige cardboard tray', verdict: 'empty', confidence: 0.98, latency: 655, material: '', soiled: null,
+      reasoning: 'Only the beige tray surface is visible. No item to sort.' },
+    { item: 'crumpled film item', verdict: 'not_sure', confidence: 0.52, latency: 1840, model: 'gemini-3.8-flash', material: 'Unidentified plastic film', soiled: true,
+      reasoning: 'Translucent crumpled film with glare hiding the surface. Material is unclear, so it is kept out of recycling.' }
+  ];
+  var MOCK_KEY = 'smartsort.mock.v2';
+  var mock = null;
+
+  function blankMock() {
+    return { real: savedScans().length > 0, nextId: 1, cursor: 0, sum: 0, timed: 0, model: 'gemini-3.5-flash-lite', counts: {}, log: [] };
+  }
+  function mockAdd(when) {
+    var real = savedScans();
+    var deck = real.length ? real : MOCK_ITEMS;
+    var src = deck[mock.cursor % deck.length];
+    var o = {
+      id: mock.nextId, timestamp: localIso(when), verdict: src.verdict, confidence: src.confidence,
+      item: src.item, latency_ms: src.latency, reasoning: src.reasoning, material: src.material, file: src.file || ''
+    };
+    if (src.soiled !== null) o.mixed_or_soiled = src.soiled;
+    if (src.file) {
+      o.replay_of = src.timestamp;
+    } else {
+      o.confidence = Math.min(0.99, Math.round((src.confidence + (Math.random() - 0.5) * 0.04) * 100) / 100);
+      o.latency_ms = Math.round(src.latency * (0.88 + Math.random() * 0.24));
+    }
+    mock.log.unshift(o);
+    mock.log.length = Math.min(mock.log.length, HISTORY_LIMIT);
+    mock.nextId += 1;
+    mock.cursor += 1;
+    if (o.latency_ms) { mock.sum += o.latency_ms; mock.timed += 1; }
+    mock.counts[o.verdict] = (mock.counts[o.verdict] || 0) + 1;
+    mock.model = src.model || 'gemini-3.5-flash-lite';
+  }
+  function mockOpen() {
+    var real = savedScans().length;
+    mock = mock || load(MOCK_KEY);
+    var usable = mock && Array.isArray(mock.log) && mock.counts && mock.nextId > 0;
+    /* Once real photos exist, a session made from the plain list is replaced. */
+    if (usable && (mock.real || !real)) return;
+    mock = blankMock();
+    /* First run: enough scans to fill every chart, and no saved photo shown twice. */
+    var n = real ? Math.min(real, MOCK_ITEMS.length + 1) : MOCK_ITEMS.length + 1, now = Date.now();
+    for (var k = 0; k < n; k++) mockAdd(new Date(now - (n - 1 - k) * 21000));
+    save(MOCK_KEY, mock);
+  }
+  /* Same shape as GET /api/state, so mock data takes the same path as live data. */
+  function mockResponse() {
+    var history = mock.log.map(function (o) {
+      var copy = Object.assign({}, o);
+      copy.image_url = o.file ? photoSrc(o.file) : '';
+      return copy;
+    });
+    return {
+      online: true, model: mock.model,
+      stats: {
+        total: mock.nextId - 1, recyclable: mock.counts.recyclable, non_recyclable: mock.counts.non_recyclable,
+        not_sure: mock.counts.not_sure, empty: mock.counts.empty,
+        avg_latency_ms: mock.timed ? Math.round(mock.sum / mock.timed) : 0
+      },
+      latest: history[0] || null, history: history
+    };
+  }
+
+  /* ===================== App state ===================== */
+  var app = {
+    mode: 'live',          // 'live' | 'mock'
+    conn: 'connecting',    // 'connecting' | 'live' | 'offline'  (live mode only)
+    reason: '',
+    live: null,            // last good live state
+    mockState: null,
+    lastOk: null,
+    drawnKey: null,        // what is on screen now
+    heroKey: undefined,
+    seen: {}               // newest item already shown, per mode
+  };
+  function current() { return (app.mode === 'mock' ? app.mockState : app.live) || BLANK; }
+
+  /* ===================== Misclassified flags ===================== */
+  var FLAG_KEY = 'smartsort.flags.v1';
+  var flags = load(FLAG_KEY);
+  if (!flags || typeof flags !== 'object' || Array.isArray(flags)) flags = {};
+  function flagKey(it) { return app.mode + '|' + it.key; }
+  function isFlagged(it) { return flags[flagKey(it)] === 1; }
+  function setFlag(it, on) {
+    if (on) flags[flagKey(it)] = 1; else delete flags[flagKey(it)];
+    var keys = Object.keys(flags);
+    keys.slice(0, Math.max(0, keys.length - FLAG_LIMIT)).forEach(function (k) { delete flags[k]; });
+    save(FLAG_KEY, flags);
+  }
+
+  /* ===================== Render: header ===================== */
+  function renderStatus() {
+    var isMock = app.mode === 'mock';
+    var conn = isMock ? 'mock' : app.conn;
+    setAttr($('conn'), 'data-conn', conn);
+    setText($('connText'), { mock: 'MOCK MODE', live: 'LIVE', offline: 'OFFLINE', connecting: 'CONNECTING' }[conn]);
+
+    var model = current().model;
+    setText($('modelText'), model);
+    setAttr($('model'), 'data-error', model.toLowerCase() === 'error');
+
+    setAttr($('mockToggle'), 'aria-checked', isMock);
+    [$('simBtn'), $('autoToggle')].forEach(function (b) {
+      setProp(b, 'disabled', !isMock);
+      setProp(b, 'title', isMock ? '' : 'Turn on Mock Mode to simulate items');
+    });
+
+    var offline = conn === 'offline';
+    if (offline) {
+      setText($('noticeTitle'), IS_FILE ? 'This page was opened as a file.' : 'Cannot reach the SmartSort bridge.');
+      setText($('noticeText'), IS_FILE
+        ? 'Live data needs the bridge address, such as http://127.0.0.1:5000.'
+        : app.reason + ' Retrying every second.' + (app.lastOk ? ' Showing the last data, from ' + clock(app.lastOk) + '.' : ''));
+    }
+    setProp($('notice'), 'hidden', !offline);
+
+    if (!current().latest) {
+      setText($('photoEmptyText'), offline ? 'No connection to the bin' : 'Waiting for first item...');
+      setText($('factsEmptyTitle'), offline ? 'Bridge offline' : 'No scans yet');
+      setText($('factsEmptyText'), offline
+        ? 'Start the Python bridge, or switch to Mock Mode.'
+        : isMock ? 'Press Simulate Item to run a test scan.'
+                 : 'Place an item on the tray and press the button. Its photo and verdict appear here.');
+    }
+  }
+
+  /* ===================== Render: hero ===================== */
+  var photoTurn = 0;
+  function showPhoto(url, alt) {
+    var img = $('photoImg'), empty = $('photoEmpty'), turn = ++photoTurn, tries = 0;
+    img.onload = img.onerror = null;
+    img.hidden = true;
+    img.removeAttribute('src');
+    empty.hidden = false;
+    function failed() {
+      setText($('photoEmptyText'), app.mode === 'mock' && !url ? 'No camera photo saved yet' : 'Photo not available');
+    }
+    if (!url) { failed(); return; }
+    setText($('photoEmptyText'), 'Loading photo');
+    img.alt = alt;
+    img.onload = function () {
+      if (turn !== photoTurn) return;
+      img.hidden = false;
+      empty.hidden = true;
+    };
+    img.onerror = function () {
+      if (turn !== photoTurn) return;
+      tries += 1;
+      /* The bridge may announce an item just before its file is written. */
+      if (tries > 2 || app.mode === 'mock') { failed(); return; }
+      setTimeout(function () {
+        if (turn === photoTurn) img.src = url + (url.indexOf('?') < 0 ? '?' : '&') + 'retry=' + tries;
+      }, tries * 700);
+    };
+    img.src = url;
+  }
+
+  function renderHero(it) {
+    $('facts').hidden = !it;
+    $('factsEmpty').hidden = !!it;
+    $('hero').dataset.verdict = it ? it.verdict : 'unknown';
+    $('photo').classList.remove('pulse');
+    if (!it) {
+      photoTurn += 1;
+      $('photoImg').hidden = true;
+      $('photoImg').removeAttribute('src');
+      $('photoEmpty').hidden = false;
+      return;
+    }
+    var name = it.item || 'Unnamed item';
+    showPhoto(it.image, 'Capture of ' + name);
+    $('vIcon').setAttribute('href', '#i-' + it.verdict);
+    setText($('vText'), VERDICTS[it.verdict].badge);
+    setText($('fItem'), name);
+
+    $('fConfBox').hidden = it.confidence === null;
+    if (it.confidence !== null) {
+      setText($('fConf'), fmtPct(it.confidence));
+      $('fConfBar').style.width = it.confidence * 100 + '%';
+      $('fConfLow').hidden = it.confidence >= CONF_THRESHOLD;
+    }
+    $('fLat').hidden = it.latency === null;
+    setText($('fLat'), fmtMs(it.latency));
+    setText($('fTime'), fmtDateTime(it.timestamp));
+
+    var pills = $('fPills');
+    clear(pills);
+    if (it.material) pills.appendChild(el('span', 'pill', it.material));
+    if (it.soiled !== null) pills.appendChild(el('span', 'pill', it.soiled ? 'Mixed or soiled' : 'Clean, not mixed'));
+    if (it.replayOf) pills.appendChild(el('span', 'pill', 'Replay of ' + fmtDateTime(it.replayOf)));
+    pills.hidden = !pills.firstChild;
+    setText($('fReason'), it.reasoning);
+    $('fReason').hidden = !it.reasoning;
+    $('facts').scrollTop = 0;
+  }
+
+  function pulse(it) {
+    var p = $('photo');
+    p.classList.remove('pulse');
+    void p.offsetWidth;   // restart the animation
+    p.classList.add('pulse');
+    setText($('announce'), VERDICTS[it.verdict].label + ': ' + (it.item || 'unnamed item'));
+  }
+
+  /* ===================== Render: numbers and chutes ===================== */
+  function renderStats(st) {
+    var s = st.stats;
+    var sorted = s.recyclable + s.non_recyclable + s.not_sure;
+    setText($('kTotal'), fmtInt(s.total));
+    setText($('kTotalSub'), s.empty ? 'including ' + fmtInt(s.empty) + ' empty' : 'this session');
+    setText($('kRate'), sorted ? Math.round(s.recyclable / sorted * 100) + '%' : '–');
+    setText($('kRateSub'), sorted ? fmtInt(s.recyclable) + ' of ' + fmtInt(sorted) + ' items' : 'no items yet');
+    setText($('kLat'), s.avg ? fmtInt(s.avg) : '–');
+    $('kLatUnit').hidden = !s.avg;
+    setText($('kUnsure'), fmtInt(s.not_sure));
+    renderChute($('chuteR'), s.recyclable);
+    renderChute($('chuteN'), s.non_recyclable + s.not_sure);
+  }
+  function renderChute(card, n) {
+    var pct = Math.round(n / CHUTE_CAPACITY * 100);
+    var level = pct >= 100 ? 'full' : pct >= 80 ? 'soon' : 'ok';
+    card.dataset.level = level;
+    var state = card.querySelector('.chute-state');
+    state.hidden = level === 'ok';
+    setText(state, level === 'full' ? 'Bin Full' : 'Collection Soon');
+    var bar = card.querySelector('.chute-bar');
+    bar.setAttribute('aria-valuenow', Math.min(100, pct));
+    bar.setAttribute('aria-valuetext', pct + '% full');
+    bar.firstElementChild.style.width = Math.min(100, pct) + '%';
+    setText(card.querySelector('.pct'), pct + '%');
+    setText(card.querySelector('.count'), fmtInt(n) + ' / ' + CHUTE_CAPACITY + ' items');
+  }
+
+  /* ===================== Render: history =====================
+     Rows are kept by key, so a new item adds one row and leaves the other photos alone. */
+  var rows = {};
+  function buildRow(it) {
+    var li = el('li', 'row');
+    li.dataset.verdict = it.verdict;
+
+    var thumb = el('div', 'thumb');
+    if (it.image) {
+      var img = el('img');
+      img.alt = '';
+      img.decoding = 'async';
+      img.onerror = function () { clear(thumb); thumb.appendChild(icon('camera')); };
+      img.src = it.image;
+      thumb.appendChild(img);
+    } else {
+      thumb.appendChild(icon('camera'));
+    }
+
+    var flag = el('button', 'link flag');
+    flag.type = 'button';
+    flag.appendChild(icon('flag'));
+    var flagText = el('span');
+    flag.appendChild(flagText);
+    function paintFlag() {
+      var on = isFlagged(it);
+      flag.setAttribute('aria-pressed', String(on));
+      flag.setAttribute('aria-label', 'Flag misclassified, item ' + it.id);
+      flagText.textContent = on ? 'Misclassified' : 'Flag misclassified';
+      li.classList.toggle('flagged', on);
+    }
+    flag.addEventListener('click', function () {
+      setFlag(it, !isFlagged(it));
+      paintFlag();
+      renderHistoryNote(current().history);
+    });
+    paintFlag();
+
+    var pill = el('span', 'vpill', null, [icon(it.verdict), el('span', '', VERDICTS[it.verdict].label)]);
+    var nums = el('div', 'row-nums', null, [
+      it.confidence === null ? null : el('span', 'num', fmtPct(it.confidence)),
+      it.latency === null ? null : el('span', 'num', fmtMs(it.latency)),
+      flag
+    ]);
+    var body = el('div', '', null, [
+      el('div', 'row-top', null, [el('span', 'num id', '#' + it.id), el('span', 'num', fmtTime(it.timestamp)), pill]),
+      el('p', 'row-item', it.item || 'Unnamed item'),
+      nums
+    ]);
+
+    var bits = [it.material, it.soiled ? 'mixed or soiled' : ''].filter(Boolean).join(', ');
+    if (bits || it.reasoning) {
+      var extra = el('div', 'row-extra', null, [bits ? el('span', '', bits) : null]);
+      if (it.reasoning) {
+        var why = el('button', 'link', 'Show reasoning');
+        var text = el('p', '', it.reasoning);
+        why.type = 'button';
+        why.setAttribute('aria-expanded', 'false');
+        if (!bits) why.style.marginLeft = '-.45rem';
+        text.hidden = true;
+        why.addEventListener('click', function () {
+          text.hidden = !text.hidden;
+          why.setAttribute('aria-expanded', String(!text.hidden));
+          why.textContent = text.hidden ? 'Show reasoning' : 'Hide reasoning';
+        });
+        add(extra, [why, text]);
+      }
+      body.appendChild(extra);
+    }
+    return add(li, [thumb, body]);
+  }
+  function renderHistoryNote(history) {
+    var flagged = history.filter(isFlagged).length;
+    setText($('histNote'), history.length
+      ? 'last ' + history.length + (flagged ? ', ' + flagged + ' flagged' : '')
+      : '');
+  }
+  function renderHistory(history) {
+    var feed = $('feed'), keep = {};
+    history.forEach(function (it, i) {
+      var k = flagKey(it);
+      if (keep[k]) return;
+      keep[k] = rows[k] || buildRow(it);
+      if (feed.children[i] !== keep[k]) feed.insertBefore(keep[k], feed.children[i] || null);
+    });
+    Object.keys(rows).forEach(function (k) { if (!keep[k]) rows[k].remove(); });
+    rows = keep;
+    feed.hidden = !history.length;
+    $('feedEmpty').hidden = !!history.length;
+    renderHistoryNote(history);
+  }
+
+  /* ===================== Tooltip ===================== */
+  function showTip(x, y, value, lines) {
+    var tip = $('tip');
+    clear(tip);
+    tip.appendChild(el('b', '', value));
+    lines.filter(Boolean).forEach(function (l) { tip.appendChild(el('span', '', l)); });
+    tip.hidden = false;
+    var w = tip.offsetWidth, h = tip.offsetHeight, gap = 14;
+    var left = x + gap + w > innerWidth - 8 ? x - gap - w : x + gap;
+    var top = Math.min(Math.max(8, y - h - gap), innerHeight - h - 8);
+    tip.style.transform = 'translate(' + Math.round(Math.max(8, left)) + 'px,' + Math.round(top) + 'px)';
+  }
+  function hideTip() { $('tip').hidden = true; }
+
+  /* ===================== Chart: donut ===================== */
+  function buildLegends() {
+    ORDER.forEach(function (v) {
+      var a = el('li', '', null, [
+        el('span', 'key', null, [icon(v)]), el('span', '', VERDICTS[v].label),
+        el('span', 'num count', '0'), el('span', 'num pct', '0.0%')
+      ]);
+      a.dataset.verdict = v;
+      $('donutLegend').appendChild(a);
+      var b = el('li', '', null, [el('span', 'key', null, [icon(v)]), el('span', '', VERDICTS[v].label)]);
+      b.dataset.verdict = v;
+      $('confLegend').appendChild(b);
+    });
+  }
+  function drawDonut(st) {
+    var host = $('donut'), s = st.stats;
+    var sum = ORDER.reduce(function (t, v) { return t + s[v]; }, 0);
+    var used = ORDER.filter(function (v) { return s[v] > 0; }).length;
+    var R = 80, LEN = 2 * Math.PI * R, GAP = used > 1 ? 2.5 : 0;
+    var root = svg('svg', { viewBox: '0 0 200 200', role: 'group', 'aria-label': 'Category distribution, ' + s.total + ' scans' });
+    root.appendChild(svg('circle', { 'class': 'ring', cx: 100, cy: 100, r: R, stroke: sum ? 'none' : '#273241' }));
+    var at = 0;
+    ORDER.forEach(function (v, i) {
+      var share = sum ? s[v] / sum : 0;
+      var pct = (share * 100).toFixed(1) + '%';
+      var li = $('donutLegend').children[i];
+      setText(li.querySelector('.count'), fmtInt(s[v]));
+      setText(li.querySelector('.pct'), pct);
+      if (!share) return;
+      var arc = share * LEN;
+      var seg = svg('circle', {
+        'class': 'ring seg', cx: 100, cy: 100, r: R, tabindex: 0, role: 'img',
+        'aria-label': VERDICTS[v].label + ': ' + s[v] + ', ' + pct,
+        'data-verdict': v, stroke: 'var(--v)', transform: 'rotate(-90 100 100)',
+        'stroke-dasharray': Math.max(1, arc - GAP) + ' ' + LEN,
+        'stroke-dashoffset': -(at + GAP / 2)
+      });
+      at += arc;
+      function tip(x, y) { showTip(x, y, pct, [VERDICTS[v].label, fmtInt(s[v]) + (s[v] === 1 ? ' scan' : ' scans')]); }
+      seg.addEventListener('pointermove', function (e) { tip(e.clientX, e.clientY); });
+      seg.addEventListener('pointerleave', hideTip);
+      seg.addEventListener('focus', function () {
+        var b = host.getBoundingClientRect();
+        tip(b.left + b.width / 2, b.top + b.height / 2);
+      });
+      seg.addEventListener('blur', hideTip);
+      root.appendChild(seg);
+    });
+    var total = svgText(100, 108, fmtInt(s.total), 'total', 'middle');
+    if (total.textContent.length > 4) total.style.fontSize = '28px';
+    root.appendChild(total);
+    root.appendChild(svgText(100, 128, s.total === 1 ? 'scan' : 'scans', 'cap', 'middle'));
+    clear(host);
+    host.appendChild(root);
+  }
+
+  /* ===================== Charts: latency and confidence =====================
+     Both use the same columns, so an item sits at the same x in each. */
+  function niceStep(max, parts) {
+    var raw = max / parts, mag = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10)), f = raw / mag;
+    return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * mag;
+  }
+  function plotBase(host, list, label, yMax, ticks, fmtTick) {
+    var rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    var w = host.clientWidth, h = host.clientHeight;
+    var g = { rem: rem, l: 3.6 * rem, r: w - 8.2 * rem, t: 0.9 * rem, b: h - 1.7 * rem, n: list.length };
+    g.slot = (g.r - g.l) / g.n;
+    g.x = function (i) { return g.l + (i + 0.5) * g.slot; };
+    g.y = function (v) { return g.b - v / yMax * (g.b - g.t); };
+    g.svg = svg('svg', { width: w, height: h, tabindex: 0, role: 'group', 'aria-label': label + ' Use the left and right arrow keys to read each scan.' });
+    ticks.forEach(function (v) {
+      g.svg.appendChild(svg('line', { 'class': 'grid', x1: g.l, x2: g.r, y1: g.y(v), y2: g.y(v) }));
+      g.svg.appendChild(svgText(g.l - 0.6 * rem, g.y(v) + 0.3 * rem, fmtTick(v), '', 'end'));
+    });
+    /* Label from the newest item backwards, only as many ids as fit. */
+    var every = Math.max(1, Math.ceil(3.4 * rem / g.slot));
+    for (var i = g.n - 1; i >= 0; i -= every) {
+      g.svg.appendChild(svgText(g.x(i), h - 0.35 * rem, '#' + list[i].id, '', 'middle'));
+    }
+    return g;
+  }
+  function refLine(g, y, name, value) {
+    g.svg.appendChild(svg('line', { 'class': 'ref', x1: g.l, x2: g.r, y1: y, y2: y }));
+    g.svg.appendChild(svgText(g.r + 0.5 * g.rem, y - 0.1 * g.rem, name, 'ref-name'));
+    g.svg.appendChild(svgText(g.r + 0.5 * g.rem, y + 1.05 * g.rem, value, 'ref-value'));
+  }
+  function hoverable(g, onPick, onLeave) {
+    var at = -1;
+    function pick(i) {
+      at = Math.min(g.n - 1, Math.max(0, i));
+      var b = g.svg.getBoundingClientRect(), p = onPick(at);
+      showTip(b.left + p.x, b.top + p.y, p.value, p.lines);
+    }
+    function leave() { at = -1; hideTip(); onLeave(); }
+    g.svg.addEventListener('pointermove', function (e) {
+      var x = e.clientX - g.svg.getBoundingClientRect().left;
+      if (x < g.l || x > g.r) { if (at >= 0) leave(); return; }
+      pick(Math.floor((x - g.l) / g.slot));
+    });
+    g.svg.addEventListener('pointerleave', leave);
+    g.svg.addEventListener('blur', leave);
+    g.svg.addEventListener('keydown', function (e) {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      pick(at < 0 ? g.n - 1 : at + (e.key === 'ArrowLeft' ? -1 : 1));
+    });
+  }
+  function noData(host, text) { clear(host); host.appendChild(el('p', 'plot-empty', text)); }
+  function describe(it) { return '#' + it.id + '  ' + (it.item || 'Unnamed item'); }
+
+  function drawLatency(st) {
+    var host = $('latPlot');
+    if (!host.clientWidth || !host.clientHeight) return;
+    var list = st.history.filter(function (it) { return it.latency !== null; }).reverse();
+    setText($('latNote'), list.length ? 'last ' + list.length + ', oldest to newest' : '');
+    if (!list.length) { noData(host, 'Latency appears after the first scan.'); return; }
+
+    var vals = list.map(function (it) { return it.latency; });
+    var avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
+    var max = Math.max(1, Math.max.apply(null, vals));
+    var step = niceStep(max, 4), top = Math.ceil(max / step) * step, ticks = [];
+    for (var v = 0; v <= top + step / 2; v += step) ticks.push(v);
+
+    var g = plotBase(host, list, 'API latency per scan, average ' + fmtMs(avg) + '.', top, ticks, fmtInt);
+    var cross = svg('line', { 'class': 'cross', y1: g.t, y2: g.b, visibility: 'hidden' });
+    g.svg.appendChild(cross);
+    refLine(g, g.y(avg), 'Average', fmtMs(avg));
+    g.svg.appendChild(svg('path', {
+      'class': 'line',
+      d: vals.map(function (val, i) { return (i ? 'L' : 'M') + g.x(i).toFixed(1) + ' ' + g.y(val).toFixed(1); }).join('')
+    }));
+    var r = g.slot < 1.6 * g.rem ? 0 : Math.min(5.5, Math.max(3.5, g.slot / 4));   // packed scans: line only
+    var dots = vals.map(function (val, i) {
+      return g.svg.appendChild(svg('circle', { 'class': r ? 'pt' : 'pt bare', cx: g.x(i), cy: g.y(val), r: r }));
+    });
+    var last = -1;
+    function off() {
+      cross.setAttribute('visibility', 'hidden');
+      if (last >= 0) dots[last].setAttribute('r', r);
+      last = -1;
+    }
+    hoverable(g, function (i) {
+      off();
+      last = i;
+      cross.setAttribute('x1', g.x(i));
+      cross.setAttribute('x2', g.x(i));
+      cross.setAttribute('visibility', 'visible');
+      dots[i].setAttribute('r', Math.max(6, r + 2));
+      var it = list[i];
+      return { x: g.x(i), y: g.y(vals[i]), value: fmtMs(it.latency), lines: [describe(it), VERDICTS[it.verdict].label + ', ' + fmtTime(it.timestamp)] };
+    }, off);
+    clear(host);
+    host.appendChild(g.svg);
+  }
+
+  function drawConfidence(st) {
+    var host = $('confPlot');
+    if (!host.clientWidth || !host.clientHeight) return;
+    var list = st.history.filter(function (it) { return it.confidence !== null; }).reverse();
+    setText($('confNote'), list.length ? 'last ' + list.length : '');
+    if (!list.length) { noData(host, 'Confidence appears after the first scan.'); return; }
+
+    var g = plotBase(host, list, 'Confidence per scan, threshold 0.70.', 1, [0, 0.25, 0.5, 0.75, 1], fmtPct);
+    var bw = Math.max(2, Math.min(1.7 * g.rem, g.slot * 0.66, g.slot - 2));
+    var glyph = Math.min(0.95 * g.rem, bw);
+    var marks = list.map(function (it, i) {
+      var x = g.x(i) - bw / 2, h = Math.max(1, g.b - g.y(it.confidence)), y = g.b - h, rad = Math.min(4, bw / 2, h);
+      var group = svg('g', { 'data-verdict': it.verdict });
+      group.appendChild(svg('path', {
+        'class': 'vbar',
+        d: 'M' + x + ' ' + g.b + 'V' + (y + rad) + 'q0 ' + -rad + ' ' + rad + ' ' + -rad + 'h' + (bw - 2 * rad) + 'q' + rad + ' 0 ' + rad + ' ' + rad + 'V' + g.b + 'z'
+      }));
+      if (glyph >= 7) {
+        group.appendChild(svg('svg', { 'class': 'vglyph', x: g.x(i) - glyph / 2, y: y - glyph - 2, width: glyph, height: glyph }, [
+          svg('use', { href: '#i-' + it.verdict })
+        ]));
+      }
+      return g.svg.appendChild(group);
+    });
+    refLine(g, g.y(CONF_THRESHOLD), 'CONF_THRESHOLD', '= ' + CONF_THRESHOLD.toFixed(2));
+    function light(i) {
+      marks.forEach(function (m, k) { m.setAttribute('class', i >= 0 && k !== i ? 'dim' : ''); });
+    }
+    hoverable(g, function (i) {
+      light(i);
+      var it = list[i];
+      return { x: g.x(i), y: g.y(it.confidence), value: fmtPct(it.confidence), lines: [describe(it), VERDICTS[it.verdict].label + ', ' + fmtTime(it.timestamp)] };
+    }, function () { light(-1); });
+    clear(host);
+    host.appendChild(g.svg);
+  }
+
+  function renderCharts() {
+    hideTip();
+    var st = current();
+    drawDonut(st);
+    drawLatency(st);
+    drawConfidence(st);
+  }
+
+  /* ===================== Render: decide what changed ===================== */
+  function render() {
+    var st = current();
+    renderStatus();
+
+    var latestKey = st.latest ? app.mode + '|' + st.latest.key : null;
+    /* latest item, total and history length; the timestamp catches a reset that reuses id 1. */
+    var key = [app.mode, latestKey, st.stats.total, st.history.length].join('~');
+    var loaded = app.mode === 'mock' || !!app.live;
+    var before = app.seen[app.mode];   // undefined until this mode has shown its first data
+    if (loaded) app.seen[app.mode] = latestKey;
+    if (key === app.drawnKey) return;
+    app.drawnKey = key;
+
+    if (latestKey !== app.heroKey) {
+      app.heroKey = latestKey;
+      renderHero(st.latest);
+      renderStatus();
+    }
+    renderStats(st);
+    renderHistory(st.history);
+    renderCharts();
+    setText($('exportBtn'), 'Export CSV (' + st.history.length + (st.history.length === 1 ? ' row)' : ' rows)'));
+    $('exportBtn').disabled = !st.history.length;
+
+    if (loaded && latestKey && before !== undefined && before !== latestKey) pulse(st.latest);
+  }
+
+  /* ===================== Live polling ===================== */
+  var pollRun = 0, pollTimer = 0;
+  function stopPolling() { pollRun += 1; clearTimeout(pollTimer); }
+  function startPolling() { stopPolling(); poll(pollRun); }
+
+  function request(url, options) {
+    var ctl = new AbortController();
+    var timer = setTimeout(function () { ctl.abort(); }, FETCH_TIMEOUT_MS);
+    options = options || {};
+    options.cache = 'no-store';
+    options.signal = ctl.signal;
+    return fetch(url, options).then(function (r) {
+      if (!r.ok) throw new Error('The bridge answered with error ' + r.status + '.');
+      return r.json();
+    }).finally(function () { clearTimeout(timer); });
+  }
+  function poll(run) {
+    var started = performance.now();
+    request('/api/state').then(normState).then(function (st) {
+      if (run !== pollRun) return;
+      app.live = st;
+      app.conn = st.online ? 'live' : 'offline';
+      app.reason = st.online ? '' : 'The bridge reports that it is offline.';
+      app.lastOk = new Date();
+      rememberLive(st);
+    }, function (err) {
+      if (run !== pollRun) return;
+      app.conn = 'offline';
+      app.reason = /^The bridge/.test(err.message) ? err.message : 'No valid answer from /api/state.';
+    }).then(function () {
+      if (run === pollRun) render();
+    }).catch(function (err) {
+      console.error('Render failed', err);
+    }).then(function () {
+      if (run === pollRun) {
+        pollTimer = setTimeout(function () { poll(run); }, Math.max(50, POLL_MS - (performance.now() - started)));
+      }
+    });
+  }
+
+  /* ===================== Modes and simulation ===================== */
+  var autoTimer = 0;
+  function simulate() {
+    mockAdd(new Date());
+    save(MOCK_KEY, mock);
+    app.mockState = normState(mockResponse());
+    render();
+  }
+  function setAuto(on) {
+    clearInterval(autoTimer);
+    autoTimer = 0;
+    if (on) {
+      simulate();
+      autoTimer = setInterval(simulate, AUTO_SIM_MS);
+    }
+    $('autoToggle').setAttribute('aria-checked', String(on));
+  }
+  function setMode(mode) {
+    app.mode = mode;
+    closeConfirm();
+    if (mode === 'mock') {
+      stopPolling();
+      mockOpen();
+      app.mockState = normState(mockResponse());
+      render();
+    } else {
+      setAuto(false);
+      app.conn = 'connecting';
+      render();
+      startPolling();
+    }
+  }
+
+  /* ===================== Reset ===================== */
+  var confirmTimer = 0;
+  function openConfirm() {
+    $('resetBtn').hidden = true;
+    $('resetConfirm').hidden = false;
+    $('resetNo').focus();
+    clearTimeout(confirmTimer);
+    confirmTimer = setTimeout(closeConfirm, 6000);
+  }
+  function closeConfirm() {
+    clearTimeout(confirmTimer);
+    var hadFocus = $('resetConfirm').contains(document.activeElement);
+    $('resetConfirm').hidden = true;
+    $('resetBtn').hidden = false;
+    if (hadFocus) $('resetBtn').focus();
+  }
+  function reset() {
+    closeConfirm();
+    if (app.mode === 'mock') {
+      setAuto(false);
+      mock = blankMock();
+      save(MOCK_KEY, mock);
+      Object.keys(flags).forEach(function (k) { if (k.indexOf('mock|') === 0) delete flags[k]; });
+      save(FLAG_KEY, flags);
+      app.mockState = normState(mockResponse());
+      render();
+      toast('Mock session cleared');
+      return;
+    }
+    $('resetBtn').disabled = true;
+    stopPolling();   // an answer already on its way would bring the old counts back
+    request('/api/reset', { method: 'POST' }).then(function (r) {
+      if (!r || r.reset !== true) throw new Error('The bridge did not confirm the reset.');
+      toast('Session reset');
+    }).catch(function (err) {
+      toast('Reset failed. ' + (/^The bridge/.test(err.message) ? err.message : 'The bridge could not be reached.'));
+    }).then(function () {
+      $('resetBtn').disabled = false;
+      if (app.mode === 'live') startPolling();
+    });
+  }
+
+  /* ===================== CSV ===================== */
+  function csvCell(v) {
+    v = v === null || v === undefined ? '' : String(v);
+    return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+  }
+  /* Item text comes from a model: stop a spreadsheet from running it as a formula. */
+  function csvText(v) { return /^[=+\-@\t\r]/.test(v) ? "'" + v : v; }
+  function buildCsv(history) {
+    var cols = [
+      ['id', function (i) { return csvText(i.id); }],
+      ['timestamp', function (i) { return csvText(i.timestamp); }],
+      ['verdict', function (i) { return i.verdict; }],
+      ['confidence', function (i) { return i.confidence; }],
+      ['item', function (i) { return csvText(i.item); }],
+      ['latency_ms', function (i) { return i.latency; }],
+      ['flagged_misclassified', isFlagged]
+    ];
+    if (history.some(function (i) { return i.material; })) cols.push(['material', function (i) { return csvText(i.material); }]);
+    if (history.some(function (i) { return i.soiled !== null; })) cols.push(['mixed_or_soiled', function (i) { return i.soiled; }]);
+    if (history.some(function (i) { return i.reasoning; })) cols.push(['reasoning', function (i) { return csvText(i.reasoning); }]);
+    var lines = [cols.map(function (c) { return c[0]; }).join(',')];
+    history.forEach(function (it) { lines.push(cols.map(function (c) { return csvCell(c[1](it)); }).join(',')); });
+    return lines.join('\r\n') + '\r\n';
+  }
+  function exportCsv() {
+    var history = current().history;
+    if (!history.length) return;
+    /* The leading mark tells Excel the file is UTF-8. */
+    var url = URL.createObjectURL(new Blob(['\ufeff' + buildCsv(history)], { type: 'text/csv;charset=utf-8' }));
+    var a = el('a');
+    a.href = url;
+    a.download = 'smartsort_session.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+    toast('Exported ' + history.length + (app.mode === 'mock' ? ' simulated' : '') + (history.length === 1 ? ' row' : ' rows'));
+  }
+
+  /* ===================== Tabs, toast, wiring ===================== */
+  var toastTimer = 0;
+  function toast(text) {
+    setText($('toast'), text);
+    $('toast').hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { $('toast').hidden = true; }, 3500);
+  }
+  function selectTab(name) {
+    ['live', 'analytics'].forEach(function (t) {
+      var on = t === name, tab = $('tab-' + t);
+      tab.setAttribute('aria-selected', String(on));
+      tab.tabIndex = on ? 0 : -1;
+      $('panel-' + t).hidden = !on;
+    });
+    var analytics = name === 'analytics';
+    $('exportBtn').hidden = !analytics;
+    $('autoToggle').classList.toggle('push', !analytics);
+    if (analytics) renderCharts(); else hideTip();
+  }
+
+  $('tab-live').addEventListener('click', function () { selectTab('live'); });
+  $('tab-analytics').addEventListener('click', function () { selectTab('analytics'); });
+  document.querySelector('.tabs').addEventListener('keydown', function (e) {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    var next = $('panel-live').hidden ? 'live' : 'analytics';
+    selectTab(next);
+    $('tab-' + next).focus();
+  });
+  $('mockToggle').addEventListener('click', function () { setMode(app.mode === 'mock' ? 'live' : 'mock'); });
+  $('noticeMock').addEventListener('click', function () { setMode('mock'); });
+  $('simBtn').addEventListener('click', simulate);
+  $('autoToggle').addEventListener('click', function () { setAuto(!autoTimer); });
+  $('resetBtn').addEventListener('click', openConfirm);
+  $('resetNo').addEventListener('click', closeConfirm);
+  $('resetYes').addEventListener('click', reset);
+  $('exportBtn').addEventListener('click', exportCsv);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !$('resetConfirm').hidden) closeConfirm();
+  });
+
+  /* Charts are sized in pixels, so redraw them when their space changes. */
+  if (window.ResizeObserver) {
+    var resizeFrame = 0;
+    var watcher = new ResizeObserver(function () {
+      cancelAnimationFrame(resizeFrame);
+      resizeFrame = requestAnimationFrame(function () {
+        if (!$('panel-analytics').hidden) renderCharts();
+      });
+    });
+    watcher.observe($('latPlot'));
+    watcher.observe($('confPlot'));
+  }
+
+  buildLegends();
+  if (!IS_FILE) setMode('live');
+  loadCaptures(function () {
+    if (IS_FILE || app.mode === 'mock') setMode('mock');
+  });
+})();
+</script>
+</body>
+</html>

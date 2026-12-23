@@ -1,0 +1,9 @@
+# Photos and session data from the bin stay on the laptop
+gemini_autosave/
+
+# Python
+.venv/
+__pycache__/
+
+# Keys
+.env
