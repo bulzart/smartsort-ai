@@ -104,6 +104,7 @@ https://espressif.github.io/arduino-esp32/package_esp32_index.json
 ```
 
 Then open **Tools > Board > Boards Manager**, search for `esp32` and install **esp32 by Espressif Systems**.
+The program was compiled with version **4.0.0**, so pick that one if a newer version gives errors.
 No other libraries are needed.
 
 **Open the program:** `esp32/smartsort_esp32/smartsort_esp32.ino`. Fill in the hotspot from step 3:
